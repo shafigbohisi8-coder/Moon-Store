@@ -216,7 +216,7 @@
                     <span id="user-role-label" class="text-moon-gold font-semibold">مدير النظام</span>
                     <span id="connection-status-badge" class="flex items-center gap-1.5 font-semibold text-emerald-400">
                         <span id="connection-status-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                        <span id="connection-status-text">متصل وجاهز للأوفلاين</span>
+                        <span id="connection-status-text">متصل وجاهز</span>
                     </span>
                 </div>
             </div>
@@ -1047,11 +1047,36 @@
 
                         <!-- النسخ الاحتياطي واستعادة البيانات -->
                         <div class="glass-card rounded-2xl p-5 space-y-4">
-                            <h3 class="font-extrabold text-moon-900 border-b pb-2"><i class="fa-solid fa-database text-moon-gold ml-2"></i>النسخ الاحتياطي وأمان البيانات</h3>
+                            <h3 class="font-extrabold text-moon-900 border-b pb-2"><i class="fa-solid fa-cloud-arrow-up text-moon-gold ml-2"></i>المزامنة السحابية المشتركة بين الأجهزة</h3>
                             <p class="text-xs text-gray-600 leading-relaxed">
-                                يتم حفظ جميع العمليات المحاسبية والمخزنية تلقائياً في قاعدة البيانات المحلية للمتصفح. يمكنك تصدير نسخة احتياطية كاملة بصيغة JSON والاحتفاظ بها في مكان آمن، أو استعادتها في أي وقت.
+                                لربط هاتفك وهواتف الموظفين معاً بحيث تظهر الفواتير والمخزون لحظياً لدى الجميع: أنشئ مشروعاً مجانياً في <a href="https://console.firebase.google.com" target="_blank" class="text-moon-600 font-bold underline">Firebase Console</a> &larr; فعّل <strong>Firestore Database</strong> و <strong>Anonymous Auth</strong> &larr; الصق كود الإعداد (<code>firebaseConfig</code>) أدناه ثم اضغط حفظ وتفعيل.
                             </p>
-                            <div class="flex flex-wrap gap-3 pt-2">
+                            <div class="space-y-2 text-xs">
+                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    <div>
+                                        <label class="font-bold text-gray-700 block mb-1">رمز المعرض المشترك (Store ID):</label>
+                                        <input type="text" id="cloud-store-id" value="moon-main-store" placeholder="moon-main-store" class="w-full px-3 py-2 rounded-xl border border-gray-200 font-mono">
+                                    </div>
+                                    <div class="flex items-end">
+                                        <span id="cloud-sync-indicator" class="w-full px-3 py-2 rounded-xl bg-gray-100 text-gray-600 font-bold text-center">الوضع الحالي: حفظ محلي على الجهاز</span>
+                                    </div>
+                                </div>
+                                <div>
+                                    <label class="font-bold text-gray-700 block mb-1">كود الربط السحابي (Firebase Config JSON):</label>
+                                    <textarea id="cloud-firebase-config" rows="3" placeholder='{"apiKey": "...", "authDomain": "...", "projectId": "...", "appId": "..."}' class="w-full px-3 py-2 rounded-xl border border-gray-200 font-mono text-[11px] text-left" dir="ltr"></textarea>
+                                </div>
+                                <div class="flex flex-wrap gap-2">
+                                    <button onclick="saveAndConnectCloud()" class="px-4 py-2 bg-moon-900 text-moon-gold rounded-xl font-bold hover:bg-moon-800 transition flex items-center gap-1.5">
+                                        <i class="fa-solid fa-link"></i> حفظ وتفعيل المزامنة السحابية
+                                    </button>
+                                    <button onclick="disableCloudSync()" class="px-3 py-2 bg-gray-100 text-gray-700 rounded-xl font-bold hover:bg-gray-200 transition">
+                                        إيقاف المزامنة
+                                    </button>
+                                </div>
+                            </div>
+
+                            <h3 class="font-extrabold text-moon-900 border-b pb-2 pt-2"><i class="fa-solid fa-database text-moon-gold ml-2"></i>النسخ الاحتياطي اليدوي</h3>
+                            <div class="flex flex-wrap gap-3">
                                 <button onclick="downloadBackupJSON()" class="px-4 py-2.5 bg-emerald-600 text-white rounded-xl text-xs font-bold hover:bg-emerald-700 flex items-center gap-2">
                                     <i class="fa-solid fa-download"></i> تحميل نسخة احتياطية كاملة
                                 </button>
@@ -1402,6 +1427,7 @@
         function saveDatabase() {
             try {
                 localStorage.setItem(DB_KEY, JSON.stringify(db));
+                pushDatabaseToCloud();
             } catch (e) {
                 showToast('تنبيه: تعذر الحفظ في ذاكرة المتصفح', 'error');
             }
@@ -3640,6 +3666,12 @@
             document.getElementById('set-address').value = db.settings.address || '';
             document.getElementById('set-footer-note').value = db.settings.footerNote || '';
 
+            const savedCloud = getSavedCloudConfig();
+            if (savedCloud) {
+                document.getElementById('cloud-store-id').value = savedCloud.storeId || 'moon-main-store';
+                document.getElementById('cloud-firebase-config').value = JSON.stringify(savedCloud.config);
+            }
+
             const auditBody = document.getElementById('audit-log-tbody');
             if (db.auditLog.length === 0) {
                 auditBody.innerHTML = `<tr><td colspan="4" class="p-4 text-center text-gray-400">سجل التدقيق نظيف وجاهز لتسجيل العمليات</td></tr>`;
@@ -3742,11 +3774,160 @@
             initOfflinePWA();
             initUserSelector();
             refreshAllViews();
+            initCloudSyncEngine();
         };
 
         // =========================================================
-        // 14. محرك العمل الكامل بدون إنترنت (Offline PWA & Service Worker)
+        // 15. محرك المزامنة السحابية الفورية بين الأجهزة (Firebase Firestore Sync)
         // =========================================================
+        const CLOUD_CFG_KEY = 'MOON_CLOUD_SYNC_CFG_V1';
+        const DEFAULT_EMBEDDED_CLOUD = {
+            storeId: 'moon-main-store',
+            config: {
+                apiKey: "AIzaSyAK27ZOKYt0-SeI-xQQRZ_X5LQGh9iVlzg",
+                authDomain: "moon-store-e4493.firebaseapp.com",
+                projectId: "moon-store-e4493",
+                storageBucket: "moon-store-e4493.firebasestorage.app",
+                messagingSenderId: "195871854717",
+                appId: "1:195871854717:web:37a8a56144d5a5ab1e6114",
+                measurementId: "G-2TL16LMQPN"
+            }
+        };
+        let cloudFirestoreDocRef = null;
+        let isApplyingRemoteSnapshot = false;
+        let cloudUnsubscribe = null;
+
+        function getSavedCloudConfig() {
+            try {
+                const raw = localStorage.getItem(CLOUD_CFG_KEY);
+                return raw ? JSON.parse(raw) : DEFAULT_EMBEDDED_CLOUD;
+            } catch (e) {
+                return DEFAULT_EMBEDDED_CLOUD;
+            }
+        }
+
+        function updateCloudIndicator(connected, label) {
+            const ind = document.getElementById('cloud-sync-indicator');
+            const statusText = document.getElementById('connection-status-text');
+            if (ind) {
+                ind.className = connected
+                    ? 'w-full px-3 py-2 rounded-xl bg-emerald-100 text-emerald-800 font-bold text-center border border-emerald-300'
+                    : 'w-full px-3 py-2 rounded-xl bg-gray-100 text-gray-600 font-bold text-center';
+                ind.textContent = label;
+            }
+            if (statusText && connected) {
+                statusText.textContent = 'متصل سحابياً ومشترك';
+            }
+        }
+
+        function saveAndConnectCloud() {
+            const storeId = (document.getElementById('cloud-store-id').value || '').trim().replace(/[^a-zA-Z0-9_-]/g, '') || 'moon-main-store';
+            let rawConfig = (document.getElementById('cloud-firebase-config').value || '').trim();
+
+            if (!rawConfig) {
+                showToast('يرجى لصق كود إعدادات Firebase أولاً', 'error');
+                return;
+            }
+
+            try {
+                // دعم لصق كائن JS أو JSON قياسي
+                if (rawConfig.includes('const firebaseConfig')) {
+                    rawConfig = rawConfig.substring(rawConfig.indexOf('{'), rawConfig.lastIndexOf('}') + 1);
+                }
+                const parsedConfig = (new Function('return ' + rawConfig))();
+                if (!parsedConfig || !parsedConfig.apiKey || !parsedConfig.projectId) {
+                    throw new Error('بيانات غير مكتملة');
+                }
+
+                localStorage.setItem(CLOUD_CFG_KEY, JSON.stringify({ storeId, config: parsedConfig }));
+                showToast('جاري الاتصال بقاعدة البيانات السحابية...');
+                initCloudSyncEngine(true);
+            } catch (err) {
+                showToast('صيغة كود Firebase غير صحيحة، تأكد من نسخ الكائن { apiKey: ... } بالكامل', 'error');
+            }
+        }
+
+        function disableCloudSync() {
+            if (cloudUnsubscribe) {
+                cloudUnsubscribe();
+                cloudUnsubscribe = null;
+            }
+            cloudFirestoreDocRef = null;
+            localStorage.removeItem(CLOUD_CFG_KEY);
+            updateCloudIndicator(false, 'الوضع الحالي: حفظ محلي على الجهاز');
+            updateConnectionStatusUI();
+            showToast('تم إيقاف المزامنة السحابية والعودة للحفظ المحلي');
+        }
+
+        async function pushDatabaseToCloud() {
+            if (!cloudFirestoreDocRef || isApplyingRemoteSnapshot) return;
+            try {
+                const { setDoc } = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js');
+                await setDoc(cloudFirestoreDocRef, {
+                    payload: JSON.stringify(db),
+                    updatedAt: Date.now(),
+                    updatedBy: getActiveUser().name
+                });
+            } catch (e) {
+                console.warn('Cloud push deferred (offline or permission):', e);
+            }
+        }
+
+        async function initCloudSyncEngine(forceInitialPush = false) {
+            const saved = getSavedCloudConfig();
+            if (!saved || !saved.config) return;
+
+            try {
+                const { initializeApp, getApps } = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js');
+                const { getAuth, signInAnonymously } = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js');
+                const { getFirestore, doc, onSnapshot, getDoc } = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js');
+
+                const app = getApps().length ? getApps()[0] : initializeApp(saved.config);
+                const auth = getAuth(app);
+                await signInAnonymously(auth);
+
+                const firestore = getFirestore(app);
+                const appId = saved.config.appId || 'moon-erp';
+                cloudFirestoreDocRef = doc(firestore, 'artifacts', appId, 'public', 'data', 'moon_stores', saved.storeId);
+
+                if (cloudUnsubscribe) cloudUnsubscribe();
+
+                const existingSnap = await getDoc(cloudFirestoreDocRef);
+                if (!existingSnap.exists() || forceInitialPush) {
+                    await pushDatabaseToCloud();
+                }
+
+                cloudUnsubscribe = onSnapshot(cloudFirestoreDocRef, (snap) => {
+                    if (!snap.exists()) return;
+                    const data = snap.data();
+                    if (!data || !data.payload) return;
+
+                    const currentStr = JSON.stringify(db);
+                    if (data.payload !== currentStr) {
+                        isApplyingRemoteSnapshot = true;
+                        try {
+                            const remoteDb = JSON.parse(data.payload);
+                            if (remoteDb && remoteDb.settings && Array.isArray(remoteDb.products)) {
+                                const currentActiveUser = db.activeUserId;
+                                db = remoteDb;
+                                db.activeUserId = currentActiveUser || db.activeUserId;
+                                localStorage.setItem(DB_KEY, JSON.stringify(db));
+                                initUserSelector();
+                                refreshAllViews();
+                            }
+                        } finally {
+                            isApplyingRemoteSnapshot = false;
+                        }
+                    }
+                    updateCloudIndicator(true, `متصل سحابياً (${saved.storeId})`);
+                }, (err) => {
+                    updateCloudIndicator(false, 'تعذر الاتصال السحابي - تحقق من قواعد Firestore');
+                });
+            } catch (err) {
+                updateCloudIndicator(false, 'خطأ في الربط السحابي - يعمل محلياً');
+            }
+        }
+
         function updateConnectionStatusUI() {
             const badge = document.getElementById('connection-status-badge');
             const dot = document.getElementById('connection-status-dot');
@@ -3756,11 +3937,11 @@
             if (navigator.onLine) {
                 badge.className = 'flex items-center gap-1.5 font-semibold text-emerald-400';
                 dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
-                text.textContent = 'متصل (مُخزّن للأوفلاين)';
+                text.textContent = cloudFirestoreDocRef ? 'متصل سحابياً ومشترك' : 'متصل وجاهز';
             } else {
-                badge.className = 'flex items-center gap-1.5 font-semibold text-moon-gold';
-                dot.className = 'w-2 h-2 rounded-full bg-moon-gold';
-                text.textContent = 'وضع بدون إنترنت (يعمل محلياً)';
+                badge.className = 'flex items-center gap-1.5 font-semibold text-amber-400';
+                dot.className = 'w-2 h-2 rounded-full bg-amber-400';
+                text.textContent = 'وضع بدون إنترنت (محلي)';
             }
         }
 
